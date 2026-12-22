@@ -35,6 +35,32 @@ jobs:
               throw "Version mismatch: $actual"
             }
           }
+      - name: Verify the upstream repomap archive in a clean local Scoop install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:SCOOP = "$env:RUNNER_TEMP/scoop"
+          $env:PATH = "$env:SCOOP\shims;$env:PATH"
+          $manifest = Get-Content bucket/repomap.json -Raw | ConvertFrom-Json
+          $release = Invoke-RestMethod https://api.github.com/repos/SylphxAI/repomap/releases/latest
+          if ($release.tag_name -cne 'v1.9.1') { throw 'Recheck the upstream release target' }
+          $asset = $release.assets | Where-Object name -eq 'repomap-win32-x64-msvc.zip'
+          $hash = '33eaf588974c04c19b873d4db1d1c38f6df227b8febc31bb21301a9f59fa540d'
+          if ($asset.digest -ne "sha256:$hash" -or $asset.id -ne 877504908) { throw 'Unexpected release asset' }
+          scoop uninstall repomap
+          if ($LASTEXITCODE -or (Test-Path "$env:SCOOP/apps/repomap")) { throw 'Expected no prior installation' }
+          $manifest.version = '1.9.1'
+          $manifest.architecture.'64bit'.url = $asset.browser_download_url
+          $manifest.architecture.'64bit'.hash = $hash
+          $manifest | ConvertTo-Json -Depth 10 | Set-Content "$env:RUNNER_TEMP/repomap.json"
+          scoop install "$env:RUNNER_TEMP/repomap.json"
+          if ($LASTEXITCODE) { throw 'Installation failed' }
+          $exe = "$env:SCOOP/apps/repomap/1.9.1/repomap.exe"
+          $digest = (Get-FileHash $exe).Hash
+          if ($digest -ne 'e8ffd9d346393b54a3ab4d31acb3fd5455fca6d5b0452c72886ec0cc6e14b7c5') { throw 'Installed binary mismatch' }
+          $actual = & "$env:SCOOP/shims/repomap.exe" version
+          if ($LASTEXITCODE -or "$actual" -ne 'repomap 1.9.1') { throw "Version mismatch: $actual" }
+          Write-Host "Installed $actual archive=$hash exe=$digest asset=$($asset.id)"
   ci-ok:
     if: always()
     needs: windows
